@@ -1,0 +1,11 @@
+# Generated executables
+/bench
+/test_asan
+/test_opt
+/test_scalar
+/test_header_only
+/test_port
+/test_port.exe
+
+# Local worktrees
+/.vibe-worktrees/
