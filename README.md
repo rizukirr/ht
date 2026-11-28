@@ -166,4 +166,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full API reference, custom key 
 
 ## License
 
-Public domain or MIT, your choice.
+MIT
