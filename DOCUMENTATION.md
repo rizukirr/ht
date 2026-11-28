@@ -1,8 +1,17 @@
-# Using ht.h in C
+# Using ht.h
 
-Start with the [complete example in the README](README.md#your-first-map) if this is your first hash table. This guide explains the operations, followed by the full function reference and advanced configuration.
+`ht.h` stores items so you can find them by a key, such as a name or an ID. Copy the single header into your project, choose the types you want to store, and call the generated functions.
 
-Use a C23 compiler with `-std=c23`, or a C++11 or later compiler. The header uses `nullptr` and empty initializers (`{}`). C23 builds use `[[maybe_unused]]` for generated functions and prefer the standard `<stdbit.h>` bit operations when that header is available.
+Start with [your first map](#your-first-map) for a working program. Once it runs, use the recipes below to adapt it to your project.
+
+- [Choose a map or a set](#choose-a-map-or-a-set)
+- [Your first map](#your-first-map)
+- [Common map operations](#common-map-operations)
+- [String and memory rules](#string-and-memory-rules)
+- [Use a set](#use-a-set)
+- [Troubleshooting](#troubleshooting)
+
+For individual functions and advanced use, see the [map reference](#typed-map-api), [set reference](#typed-set-api), [custom keys](#custom-key-types), [generic C API](#advanced-generic-c-api), [configuration](#configuration-macros), and [design notes](#design-and-portability).
 
 ## Choose a map or a set
 
@@ -19,29 +28,99 @@ In `HT_DEFINE(Name, KeyType, ValueType)`, you choose the name, then the key type
 
 These definitions create C types and functions with the name you chose as their prefix. `HT_DEFINE_STR(Inventory, int)` generates functions such as `Inventory_put` and `Inventory_get`. It does not allocate a map. Each `Inventory stock = {0}` declaration creates a separate empty instance.
 
-## Add, read, update, and remove values
+## Your first map
 
-Copy `ht.h` into your project. Put this at the top of your C file, outside functions:
+1. Copy `ht.h` into your project folder. You need a compiler that supports C23, or C++11 or later. The C examples use `-std=c23`.
+2. Save the following program as `example.c` in the same folder as `ht.h`.
 
 ```c
 #include "ht.h"
 #include <stdio.h>
 
+/* Define a map type with string keys and int values, outside functions. */
 HT_DEFINE_STR(Inventory, int)
+
+int main(void) {
+    Inventory stock = {0};
+
+    /* Add an entry. A negative result means allocation failed. */
+    if (Inventory_put(&stock, "apple", 3) < 0) {
+        Inventory_free(&stock);
+        return 1;
+    }
+
+    /* Read and update the stored value through its pointer. */
+    int *quantity = Inventory_get(&stock, "apple");
+    if (quantity != NULL) {
+        *quantity += 2;
+        printf("apple: %d\n", *quantity);
+    }
+
+    /* Use a default value when the key is missing. */
+    printf("orange: %d\n", Inventory_get_or(&stock, "orange", 0));
+    printf("entries: %zu\n", Inventory_len(&stock));
+
+    /* Remove the entry and copy its value into removed_quantity. */
+    int removed_quantity = 0;
+    if (Inventory_del(&stock, "apple", &removed_quantity)) {
+        printf("removed: %d\n", removed_quantity);
+    }
+    printf("after delete: %zu\n", Inventory_len(&stock));
+
+    /* Release the table's allocated memory. */
+    Inventory_free(&stock);
+    return 0;
+}
 ```
 
-The following snippets go inside one `int main(void)` function, in order. First, create an empty map and add a key with its value:
+3. Open a terminal in that folder, compile the program, and run it:
+
+```sh
+cc -std=c23 -Wall -Wextra example.c -o example
+./example
+```
+
+Expected output:
+
+```text
+apple: 5
+orange: 0
+entries: 1
+removed: 5
+after delete: 0
+```
+
+`Inventory` is the type created by the macro. `stock` is one map of that type. `Inventory stock = {0}` makes it empty and ready to use, so no separate initialization call is needed. The `&stock` argument passes the map's address so the functions can work with it.
+
+If you compile this example as C++, use `g++ -std=c++11 -Wall -Wextra -x c++ example.c -o example`. The run command is the same. In a Windows terminal, run `example.exe` instead of `./example`.
+
+## Common map operations
+
+These recipes use the same `Inventory` type as the first example. Try each recipe separately inside `main`, after `Inventory stock = {0}` and before `Inventory_free(&stock)`. Some recipes reuse local variable names, so give those variables different names if you combine the snippets.
+
+| What you want to do | Call | Result |
+|---|---|---|
+| Add or replace a value | `Inventory_put(&stock, "apple", 3)` | `1` for a new key, `0` for an update, negative on allocation failure |
+| Read or change a value | `Inventory_get(&stock, "apple")` | Pointer to the stored `int`, or `NULL` if missing |
+| Read with a default | `Inventory_get_or(&stock, "orange", 0)` | Stored value, or `0` if missing |
+| Check membership | `Inventory_has(&stock, "apple")` | `1` if present, `0` if missing |
+| Count entries | `Inventory_len(&stock)` | Number of stored keys |
+| Remove an entry | `Inventory_del(&stock, "apple", NULL)` | `1` if removed, `0` if missing |
+
+### Add or replace a value
+
+Calling `put` with an existing key replaces its value. The number of entries stays the same. Always check for a negative return value, since `0` is a successful update:
 
 ```c
-Inventory stock = {0};
-int result = Inventory_put(&stock, "apple", 3);
-if (result < 0) {
+if (Inventory_put(&stock, "apple", 8) < 0) {
     Inventory_free(&stock);
     return 1;
 }
 ```
 
-The `&stock` argument passes the address of your map. `put` returns `1` when it adds a new key, `0` when it updates an existing key, and a negative number when allocation fails. Calling `put` again with `"apple"` changes the value of that entry, so the map still has one entry.
+The error paths in these recipes return from an `int` function, such as `main`. Adapt the error handling if you use them in another kind of function.
+
+### Read or change a value
 
 `get` returns a pointer to the stored value. Check for `NULL` before using it. Writing through the pointer updates the value in the map:
 
@@ -49,7 +128,7 @@ The `&stock` argument passes the address of your map. `put` returns `1` when it 
 int *quantity = Inventory_get(&stock, "apple");
 if (quantity != NULL) {
     *quantity += 2;
-    printf("apple: %d\n", *quantity); /* Prints 5. */
+    printf("apple: %d\n", *quantity);
 }
 
 if (Inventory_get(&stock, "orange") == NULL) {
@@ -57,27 +136,78 @@ if (Inventory_get(&stock, "orange") == NULL) {
 }
 ```
 
-Use `get_or` when you want a value directly and have a suitable default for a missing key. `has` answers only whether the key exists. `len` counts stored keys:
+Use `get_or` when you want a value directly and have a suitable default for a missing key. A default of `0` does not tell you whether the map stores a real zero or the key is missing. Use `get` or `has` when that distinction matters.
 
-```c
-printf("orange: %d\n", Inventory_get_or(&stock, "orange", 0));
-printf("has apple: %d\n", Inventory_has(&stock, "apple"));
-printf("entries: %zu\n", Inventory_len(&stock));
-```
+### Remove an entry
 
-A default of `0` does not tell you whether the map stores a real zero or the key is missing. Use `get` or `has` when that distinction matters.
-
-To remove an entry, pass `NULL` if you do not need its value back. Pass the address of an output variable if you do. Finish by releasing the map's storage:
+Pass `NULL` if you do not need the removed value. Pass an output variable's address to get that value back. The output variable is written only when the key existed:
 
 ```c
 int removed_quantity = 0;
 if (Inventory_del(&stock, "apple", &removed_quantity)) {
-    printf("removed: %d\n", removed_quantity); /* Prints 5. */
+    printf("removed: %d\n", removed_quantity);
 }
 Inventory_del(&stock, "orange", NULL); /* Missing keys return 0. */
-Inventory_free(&stock);
-return 0;
 ```
+
+### Find or create a value with upsert
+
+`upsert` finds an entry or creates it if missing. It returns a pointer to the value, preserving an existing value and setting every byte of a new value to zero. That makes it useful for integer counters:
+
+```c
+int inserted = 0;
+int *count = Inventory_upsert(&stock, "banana", &inserted);
+if (count == NULL) {
+    Inventory_free(&stock);
+    return 1;
+}
+(*count)++;
+```
+
+`inserted` is `1` for a new entry and `0` for an existing entry. Pass `NULL` instead of `&inserted` when you do not need that information. Always check the returned pointer before using it.
+
+### Visit every entry
+
+`HT_FOREACH` visits entries in an unspecified order. It copies each key into `fruit` and makes `quantity` point to its stored value:
+
+```c
+const char *fruit = NULL;
+int *quantity = NULL;
+HT_FOREACH(Inventory, &stock, &fruit, &quantity) {
+    printf("%s: %d\n", fruit, *quantity);
+}
+```
+
+You can change values through the pointer, and `break` and `continue` work normally. Pass `NULL` for the key or value output if you do not need it. Do not add or remove entries inside this loop.
+
+To remove entries while visiting them, use a manual iterator and `iter_del`. This removes entries whose quantities are zero or negative:
+
+```c
+ht_iter it = {0, 0};
+int *quantity = NULL;
+while (Inventory_next(&stock, &it, NULL, &quantity)) {
+    if (*quantity <= 0) {
+        Inventory_iter_del(&stock, &it);
+    }
+}
+```
+
+Start each new traversal with a zero-initialized `ht_iter`. After `iter_del`, stop using the deleted entry's value pointer.
+
+### Reserve space or empty a map
+
+If you expect to store 1,000 entries, reserve that space before inserting them to reduce repeated allocations:
+
+```c
+if (Inventory_reserve(&stock, 1000) != HT_OK) {
+    Inventory_free(&stock);
+    return 1;
+}
+```
+
+The argument is the total number of entries you want room for, including any entries already stored. Reserving space does not add entries or change the length.
+
+Use `Inventory_clear(&stock)` to remove all entries while keeping storage for reuse. Use `Inventory_free(&stock)` when you want to release that storage. Both leave the map empty and usable again. Do not call `Inventory_init` on a map that still owns storage, since it resets the fields without freeing that storage.
 
 ## String and memory rules
 
@@ -88,6 +218,65 @@ The table copies key and value objects into its own storage. If an object is a p
 A pointer returned by `get` or `upsert` points inside the table. Get a fresh pointer after an operation that can grow or rebuild the table, such as an insertion or `reserve`. Stop using an entry's pointer after deleting that entry, clearing the table, or freeing it.
 
 Do not copy a populated map or set with struct assignment. That copies its storage pointers and gives two objects the same allocation, which can cause a double free. Pass the table's address to functions instead.
+
+## Use a set
+
+A set answers whether a key is present. Use `add` instead of a map's `put`, and omit the value argument. Adding a key that is already present returns `0` and keeps one entry.
+
+Save this complete example as `set_example.c` next to `ht.h`:
+
+```c
+#include "ht.h"
+#include <stdio.h>
+
+HT_DEFINE_STR_SET(WordSet)
+
+int main(void) {
+    WordSet words = {0};
+    if (WordSet_add(&words, "alpha") < 0 ||
+        WordSet_add(&words, "beta") < 0) {
+        WordSet_free(&words);
+        return 1;
+    }
+
+    printf("has alpha: %d\n", WordSet_has(&words, "alpha"));
+    printf("has gamma: %d\n", WordSet_has(&words, "gamma"));
+    printf("words: %zu\n", WordSet_len(&words));
+
+    const char *word = NULL;
+    HT_SET_FOREACH(WordSet, &words, &word) {
+        puts(word);
+    }
+
+    WordSet_del(&words, "alpha");
+    WordSet_free(&words);
+    return 0;
+}
+```
+
+Compile with `cc -std=c23 -Wall -Wextra set_example.c -o set_example`, then run `./set_example`. The first three lines are:
+
+```text
+has alpha: 1
+has gamma: 0
+words: 2
+```
+
+The last two lines are `alpha` and `beta`, in either order. String sets follow the same [string and memory rules](#string-and-memory-rules) as string maps. To remove keys during iteration, use `Name_next` and `Name_iter_del`, as in the map recipe, but without the value output argument.
+
+## Troubleshooting
+
+| Problem | What to check |
+|---|---|
+| The compiler cannot find `ht.h` | Put it next to your source file, or add its folder to the include path with `-I/path/to/headers` |
+| The compiler rejects `-std=c23`, `nullptr`, or `[[maybe_unused]]` | Use a compiler with C23 support and compile with `-std=c23`. You can also compile as C++11 or later |
+| An update looks like a failure | `put` returns `0` for a successful update. Check `< 0` for an allocation error |
+| Reading a missing key crashes | `get` returns `NULL` when missing. Check it before dereferencing, or use `get_or` |
+| Strings with the same text appear as different keys | Use `HT_DEFINE_STR` or `HT_DEFINE_STR_SET` to compare text. The default macros compare pointer bytes for pointer keys |
+| Keys change after reusing an input buffer | String tables keep the pointer you pass. Give each stored key text that stays alive and unchanged until the entry is removed |
+| A saved value pointer stops working after insertion | Growth can move entries. Call `get` again after inserting or reserving space |
+| An assertion reports modification during iteration | Change values only. Use a manual `next` loop with `iter_del` to remove the current entry |
+| The linker reports missing or duplicate `ht_*` functions | For the generic API, define `HT_IMPLEMENTATION` before including `ht.h` in exactly one source file |
 
 ## Terms used in the reference
 
@@ -110,6 +299,8 @@ In signatures below, `Name` means the name you chose, `K` means your key type, a
 | `HT_OK` | `0` | Operation succeeded |
 | `HT_ENOMEM` | `-1` | Memory allocation failed or capacity/size calculation overflowed |
 | `HT_EINVAL` | `-2` | Invalid argument (such as `key_size == 0` or oversized key/value in `ht_init`) |
+
+Return values depend on the operation. For `put` and `add`, `0` means the key already existed. For `del`, `0` means the key was missing. For `reserve` and generic `ht_init`, `HT_OK` (`0`) means success. Functions that return a pointer use `NULL` for a missing key or an allocation failure, as described in their reference entries.
 
 ## Typed map API
 
@@ -171,49 +362,9 @@ Calling `Name_init(&m)` explicitly is also supported and seeds the table immedia
 | `Name_upsert` | `V *Name_upsert(Name *m, K key, int *inserted)` | Finds or inserts `key` and returns a pointer to its value. All bytes of a new value start at zero. Sets `*inserted` to `1` if new or `0` if existing (when non-NULL). Returns `NULL` on allocation failure |
 | `Name_del` | `int Name_del(Name *m, K key, V *out)` | Removes `key`. If `out != NULL` and the key existed, writes the removed value to `*out`. Returns `1` if removed, `0` if missing |
 
-### Find or create a value with upsert
-
-`upsert` means find the entry if it exists, or insert it if it is missing. It returns a pointer to the value. A new value starts with zeroed bytes, so an integer counter starts at `0`. For an existing value, `upsert` preserves it.
-
-Given an `Inventory stock` initialized as above, this increments the quantity for `"banana"`, creating the entry when needed:
-
-```c
-int inserted = 0;
-int *count = Inventory_upsert(&stock, "banana", &inserted);
-if (count == NULL) {
-    Inventory_free(&stock);
-    return 1;
-}
-(*count)++;
-```
-
-`inserted` is `1` for a new entry and `0` for an existing entry. Pass `NULL` instead of `&inserted` when you do not need that information. Always check the returned pointer for allocation failure first.
-
 ### Map iteration and safe deletion
 
-The examples here assume `HT_DEFINE(IntMap, int, double)` at file scope and an initialized `IntMap m`. Use `HT_FOREACH` to visit each entry in an unspecified order. It expands to a single `for` loop, so `break` and `continue` work normally. Pass `NULL` for `key_ptr` or `val_ptr` if unused:
-
-```c
-int k = 0;
-double *pv = NULL;
-HT_FOREACH(IntMap, &m, &k, &pv) {
-    if (*pv > 10.0) break;
-    *pv += 1.0;
-}
-```
-
-Use `Name_next` and `Name_iter_del` to delete entries safely during iteration:
-
-```c
-ht_iter it = {0, 0};
-int k = 0;
-double *pv = NULL;
-while (IntMap_next(&m, &it, &k, &pv)) {
-    if (*pv < 0.0) {
-        IntMap_iter_del(&m, &it);
-    }
-}
-```
+See [visit every entry](#visit-every-entry) for examples of ordinary iteration and deletion during iteration.
 
 | Function or macro | Signature | Description |
 |---|---|---|
@@ -223,7 +374,7 @@ while (IntMap_next(&m, &it, &k, &pv)) {
 
 ## Typed set API
 
-Use a set to track membership, such as user IDs that have been processed. `Name_add` adds a key, `Name_has` checks whether it is present, and `Name_del` removes it. Adding the same key twice keeps one entry. There is no attached value to read or update.
+See [use a set](#use-a-set) for a complete example. Set functions use the same naming pattern as map functions, but store only keys.
 
 ### Defining a typed set
 
@@ -252,35 +403,11 @@ HT_DEFINE_SET_EX(Name, K, hashfn, eqfn)
 | `Name_iter_del` | `void Name_iter_del(Name *s, ht_iter *it)` | Deletes the key most recently yielded by `Name_next` |
 | `HT_SET_FOREACH` | `HT_SET_FOREACH(Name, set_ptr, key_ptr)` | Single-`for` iteration loop over all keys in `*set_ptr` |
 
-This complete example stores two distinct words and prints each one. The order of the output is unspecified:
-
-```c
-#include "ht.h"
-#include <stdio.h>
-
-HT_DEFINE_STR_SET(WordSet)
-
-int main(void) {
-    WordSet ws = {0};
-    if (WordSet_add(&ws, "alpha") < 0 || WordSet_add(&ws, "beta") < 0) {
-        WordSet_free(&ws);
-        return 1;
-    }
-
-    const char *word = NULL;
-    HT_SET_FOREACH(WordSet, &ws, &word) {
-        puts(word);
-    }
-    WordSet_free(&ws);
-    return 0;
-}
-```
-
 ## Custom key types
 
 The default macros compare every byte of a key. A C struct can contain padding bytes between its fields, so two structs with equal field values can still have different bytes. Use custom hash and equality functions that read the fields you care about. Floating-point keys and structs containing pointers also need custom rules when byte equality does not match the equality you want:
 
-In this example, keys are equal when both `tag` and `id` match:
+Put this definition after `#include "ht.h"`, outside functions. Keys are equal when both `tag` and `id` match:
 
 ```c
 typedef struct {
@@ -300,6 +427,8 @@ static int key_eq(const Key *a, const Key *b) {
 HT_DEFINE_EX(KeyMap, Key, double, key_hash, key_eq)
 HT_DEFINE_SET_EX(KeySet, Key, key_hash, key_eq)
 ```
+
+`KeyMap` uses the same map operations as `Inventory`, but takes a `Key` object instead of a string. `KeySet` takes the same key type and has no values. For any custom key, keys that compare equal must produce the same hash for a given seed.
 
 ## Advanced: generic C API
 
